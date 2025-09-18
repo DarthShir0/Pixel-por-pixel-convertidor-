@@ -1,0 +1,286 @@
+<!doctype html>
+
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Pixel Por Pixel</title>
+  <style>
+    :root{--accent:#7c3aed;--bg:#0f172a;--card:#0b1220;--muted:#94a3b8}
+    *{box-sizing:border-box}
+    body{font-family:Inter,system-ui,Segoe UI,Roboto,Arial; margin:0; min-height:100vh; background:linear-gradient(180deg,#071020 0%, #071827 100%); color:#e6eef8; display:flex; align-items:center; justify-content:center; padding:28px}
+    .wrap{max-width:1100px; width:100%; display:grid; grid-template-columns:360px 1fr; gap:20px}
+    .card{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); border:1px solid rgba(255,255,255,0.03); padding:18px; border-radius:12px}
+    h1{font-size:18px;margin:0 0 12px}
+    label{display:block;font-size:13px;color:var(--muted); margin-bottom:6px}
+    input[type=file]{width:100%}
+    .controls{display:flex;flex-direction:column;gap:12px}
+    .row{display:flex;gap:8px;align-items:center}
+    .row > *{flex:1}
+    .small{width:86px;flex:0 0 86px}
+    .preview{display:flex;flex-direction:column;gap:12px}
+    .canvwrap{display:flex;gap:12px;align-items:center}
+    canvas{background:#071124;border-radius:6px;border:1px solid rgba(255,255,255,0.03)}
+    button{background:var(--accent); color:white; border:0; padding:10px 12px; border-radius:8px; cursor:pointer}
+    .muted{color:var(--muted);font-size:13px}
+    footer{margin-top:12px;color:var(--muted);font-size:13px}
+    .hint{font-size:13px;color:var(--muted)}
+    input[type=range]{width:100%}
+    .top-actions{display:flex;gap:8px}
+    .linklike{background:transparent;border:1px dashed rgba(255,255,255,0.04); padding:8px;border-radius:8px;cursor:pointer}
+    @media (max-width:920px){.wrap{grid-template-columns:1fr;}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Convertidor: imagen → Pixel Art</h1>
+      <div class="controls">
+        <div>
+          <label>Subir imagen</label>
+          <input id="file" type="file" accept="image/*" />
+          <div class="hint">Formatos comunes: JPG, PNG. Se procesa en tu navegador.</div>
+        </div><div>
+      <label>Tamaño del píxel (ancho/alto del mosaico)</label>
+      <div class="row">
+        <input id="pixelSize" type="range" min="2" max="80" value="16" />
+        <div class="small"><span id="pixelSizeVal">16</span> px</div>
+      </div>
+    </div>
+
+    <div>
+      <label>Niveles por canal (controla la paleta — menos = look más retro)</label>
+      <div class="row">
+        <input id="levels" type="range" min="2" max="32" value="8" />
+        <div class="small"><span id="levelsVal">8</span></div>
+      </div>
+    </div>
+
+    <div>
+      <label>Escalado final (aumenta para conservar píxeles grandes al exportar)</label>
+      <div class="row">
+        <input id="scale" type="range" min="1" max="10" value="8" />
+        <div class="small"><span id="scaleVal">8x</span></div>
+      </div>
+    </div>
+
+    <div class="row">
+      <label style="flex:1">Dither (Floyd–Steinberg)</label>
+      <div style="flex:0 0 86px"><input id="dither" type="checkbox" checked /></div>
+    </div>
+
+    <div class="row top-actions">
+      <button id="process">Procesar</button>
+      <button id="download" class="linklike">Descargar</button>
+    </div>
+
+    <footer>Procesamiento 100% en tu navegador — las imágenes no se suben a ningún servidor.</footer>
+  </div>
+</div>
+
+<div class="card preview">
+  <div style="display:flex;align-items:center;justify-content:space-between">
+    <div>
+      <div class="muted">Previsualización</div>
+      <strong id="imgInfo">No hay imagen cargada</strong>
+    </div>
+    <div class="muted">Resultado escalado para exportar</div>
+  </div>
+
+  <div class="canvwrap">
+    <div style="text-align:center">
+      <div class="muted">Original (ajustada)</div>
+      <canvas id="origCanvas" width="320" height="240"></canvas>
+    </div>
+
+    <div style="text-align:center">
+      <div class="muted">Pixel art</div>
+      <canvas id="pixelCanvas" width="320" height="240"></canvas>
+    </div>
+  </div>
+
+  <div class="muted">Consejo: prueba tamaños de píxel altos (32-80) y niveles bajos (2-8) para un estilo auténtico.</div>
+</div>
+
+  </div><script>
+// Helpers
+const $ = id => document.getElementById(id);
+let img = new Image();
+let origCanvas = $('origCanvas');
+let pixelCanvas = $('pixelCanvas');
+let origCtx = origCanvas.getContext('2d');
+let pixelCtx = pixelCanvas.getContext('2d');
+
+const file = $('file');
+const pixelSize = $('pixelSize');
+const pixelSizeVal = $('pixelSizeVal');
+const levels = $('levels');
+const levelsVal = $('levelsVal');
+const scale = $('scale');
+const scaleVal = $('scaleVal');
+const dither = $('dither');
+const processBtn = $('process');
+const downloadBtn = $('download');
+const imgInfo = $('imgInfo');
+
+pixelSize.oninput = () => pixelSizeVal.textContent = pixelSize.value;
+levels.oninput = () => levelsVal.textContent = levels.value;
+scale.oninput = () => scaleVal.textContent = scale.value + 'x';
+
+file.onchange = e => {
+  const f = e.target.files && e.target.files[0];
+  if(!f) return;
+  const url = URL.createObjectURL(f);
+  img = new Image();
+  img.onload = () => {
+    URL.revokeObjectURL(url);
+    fitCanvasesToImage(img);
+    imgInfo.textContent = `${img.width}×${img.height} — ${f.name}`;
+    drawOriginal();
+  };
+  img.src = url;
+}
+
+function fitCanvasesToImage(image){
+  // keep preview canvases reasonably sized while maintaining aspect
+  const maxW = 480;
+  const ratio = image.width / image.height;
+  const w = Math.min(maxW, image.width);
+  const h = Math.round(w / ratio);
+  origCanvas.width = w; origCanvas.height = h;
+  pixelCanvas.width = w; pixelCanvas.height = h;
+}
+
+function drawOriginal(){
+  origCtx.clearRect(0,0,origCanvas.width,origCanvas.height);
+  // draw image fitted to canvas
+  origCtx.drawImage(img, 0, 0, origCanvas.width, origCanvas.height);
+}
+
+// Posterize with optional Floyd–Steinberg dithering
+function posterizeImageData(imageData, levelsPerChannel, applyDither){
+  const data = imageData.data;
+  const w = imageData.width;
+  const h = imageData.height;
+  const step = 255 / (levelsPerChannel - 1);
+
+  function quant(val){
+    return Math.round(val / step) * step;
+  }
+
+  for(let y=0;y<h;y++){
+    for(let x=0;x<w;x++){
+      const idx = (y*w + x) * 4;
+      let r = data[idx], g = data[idx+1], b = data[idx+2];
+      const old = [r,g,b];
+      const newR = quant(r), newG = quant(g), newB = quant(b);
+      data[idx] = newR; data[idx+1] = newG; data[idx+2] = newB;
+      if(applyDither){
+        const errR = old[0] - newR;
+        const errG = old[1] - newG;
+        const errB = old[2] - newB;
+        // Distribute error — Floyd–Steinberg
+        // x+1, y    : 7/16
+        // x-1, y+1: 3/16
+        // x, y+1  : 5/16
+        // x+1,y+1 : 1/16
+        applyError(w,h,data,x+1,y,errR,errG,errB,7/16);
+        applyError(w,h,data,x-1,y+1,errR,errG,errB,3/16);
+        applyError(w,h,data,x,y+1,errR,errG,errB,5/16);
+        applyError(w,h,data,x+1,y+1,errR,errG,errB,1/16);
+      }
+    }
+  }
+  return imageData;
+}
+
+function applyError(w,h,data,x,y,errR,errG,errB,factor){
+  if(x<0||x>=w||y<0||y>=h) return;
+  const i = (y*w + x) * 4;
+  data[i] = clamp(data[i] + errR * factor);
+  data[i+1] = clamp(data[i+1] + errG * factor);
+  data[i+2] = clamp(data[i+2] + errB * factor);
+}
+function clamp(v){return Math.max(0, Math.min(255, Math.round(v)))}
+
+// Main processing: draw small mosaic then upscale with nearest neighbor
+function process(){
+  if(!img || !img.width) return alert('Sube primero una imagen.');
+  const px = parseInt(pixelSize.value,10);
+  const lvl = parseInt(levels.value,10);
+  const sc = parseInt(scale.value,10);
+  const doDither = dither.checked;
+
+  // Step 1: determine mosaic size in pixels
+  // we will compute small canvas size so that each "pixel" corresponds to px pixels in the final
+  // Let target small width = Math.max(1, Math.floor(origCanvas.width / px))
+  const smallW = Math.max(1, Math.round(origCanvas.width / px));
+  const smallH = Math.max(1, Math.round(origCanvas.height / px));
+
+  // Create offscreen canvases
+  const smallCanvas = document.createElement('canvas');
+  smallCanvas.width = smallW; smallCanvas.height = smallH;
+  const smallCtx = smallCanvas.getContext('2d');
+  // draw image downscaled to small canvas (this averages colors)
+  smallCtx.drawImage(img, 0, 0, smallW, smallH);
+
+  // Get image data, posterize, optionally dither
+  let id = smallCtx.getImageData(0,0,smallW,smallH);
+  id = posterizeImageData(id, lvl, doDither);
+  smallCtx.putImageData(id,0,0);
+
+  // Draw processed small canvas into pixelCanvas with nearest-neighbor scale
+  // We'll scale it so that smallW*px may not match origCanvas size exactly; instead we scale by factor 'sc' for final export preview
+  const destW = smallW * sc;
+  const destH = smallH * sc;
+
+  // Resize preview canvas to fit dest while keeping aspect ratio to origPreview space
+  // For preview: we'll fit into pixelCanvas.width/height
+  pixelCanvas.width = destW;
+  pixelCanvas.height = destH;
+  pixelCtx.imageSmoothingEnabled = false; // nearest neighbor
+  pixelCtx.clearRect(0,0,destW,destH);
+  pixelCtx.drawImage(smallCanvas, 0, 0, destW, destH);
+
+  // Also draw a preview scaled to the preview area (origCanvas size) so user sees how it aligns
+  // We'll draw another scaled preview on origCanvas area for comparison
+  drawOriginal();
+  // overlay a small representation of the pixel art into the original preview area
+  // center it
+  const previewW = origCanvas.width;
+  const previewH = origCanvas.height;
+  const tmpCanvas = document.createElement('canvas');
+  tmpCanvas.width = smallW; tmpCanvas.height = smallH;
+  tmpCanvas.getContext('2d').putImageData(id,0,0);
+  // compute scale to fit preview while keeping large pixels visible
+  const fitScale = Math.min(previewW / smallW, previewH / smallH);
+  const fitW = Math.round(smallW * fitScale);
+  const fitH = Math.round(smallH * fitScale);
+  const dx = Math.round((previewW - fitW)/2);
+  const dy = Math.round((previewH - fitH)/2);
+  origCtx.save();
+  origCtx.imageSmoothingEnabled = false;
+  origCtx.drawImage(tmpCanvas, 0, 0, smallW, smallH, dx, dy, fitW, fitH);
+  origCtx.restore();
+
+  // Update download to export the pixelCanvas as PNG
+  downloadBtn.onclick = () => {
+    const a = document.createElement('a');
+    a.download = 'pixel-art.png';
+    a.href = pixelCanvas.toDataURL('image/png');
+    a.click();
+  };
+}
+
+processBtn.onclick = process;
+
+// Utility: process on Enter key in file input area? keep simple
+
+// Initialize empty grey canvases
+(function initPlaceholders(){
+  origCtx.fillStyle = '#081226'; origCtx.fillRect(0,0,origCanvas.width,origCanvas.height);
+  pixelCtx.fillStyle = '#081226'; pixelCtx.fillRect(0,0,pixelCanvas.width,pixelCanvas.height);
+})();
+
+</script></body>
+</html>
